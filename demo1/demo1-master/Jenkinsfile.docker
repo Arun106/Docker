@@ -1,0 +1,90 @@
+pipeline {
+  agent {
+    label 'VM1Arun1'
+  }
+
+  environment {
+    DOCKERHUB_NAMESPACE = 'arunbelursan'
+    IMAGE_NAME = 'demo1'
+    FULL_IMAGE_NAME = "${DOCKERHUB_NAMESPACE}/${IMAGE_NAME}"
+    IMAGE_TAG = "${BUILD_NUMBER}"
+    CONTAINER_NAME = "demo1-${BUILD_NUMBER}"
+    APP_DIR = 'demo1/demo1-master'
+    APP_PORT = '18080'
+  }
+
+  stages {
+    stage('Agent Docker Check') {
+      steps {
+        sh '''
+          hostname
+          docker --version
+          docker info
+        '''
+      }
+    }
+
+    stage('Checkout') {
+      steps {
+        git branch: 'b7-java', url: 'https://github.com/Arun106/Docker.git'
+      }
+    }
+
+    stage('Build Docker Image') {
+      steps {
+        dir("${APP_DIR}") {
+          sh '''
+            docker build \
+              -f Dockerfile \
+              -t ${IMAGE_NAME}:${IMAGE_TAG} \
+              -t ${IMAGE_NAME}:latest \
+              -t ${FULL_IMAGE_NAME}:${IMAGE_TAG} \
+              -t ${FULL_IMAGE_NAME}:latest \
+              .
+          '''
+        }
+      }
+    }
+
+    stage('Run Container Health Check') {
+      steps {
+        sh '''
+          docker rm -f ${CONTAINER_NAME} >/dev/null 2>&1 || true
+          docker run -d --name ${CONTAINER_NAME} -p ${APP_PORT}:80 ${IMAGE_NAME}:${IMAGE_TAG}
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:${APP_PORT}/demo1/api/v1/projects > demo1-health.out; then
+              cat demo1-health.out
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs ${CONTAINER_NAME}
+          exit 1
+        '''
+      }
+      post {
+        always {
+          sh 'docker rm -f ${CONTAINER_NAME} >/dev/null 2>&1 || true'
+          archiveArtifacts artifacts: 'demo1-health.out', allowEmptyArchive: true
+        }
+      }
+    }
+
+    stage('Publish Docker Image') {
+      steps {
+        sh '''
+          docker push ${FULL_IMAGE_NAME}:${IMAGE_TAG}
+          docker push ${FULL_IMAGE_NAME}:latest
+        '''
+      }
+    }
+  }
+
+  post {
+    success {
+      echo "Docker image built, verified, and published: ${FULL_IMAGE_NAME}:${IMAGE_TAG}"
+    }
+  }
+}
